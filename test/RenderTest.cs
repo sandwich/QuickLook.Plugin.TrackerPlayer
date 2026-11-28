@@ -10,8 +10,13 @@ static class RenderTest
         if (args.Length < 1) { Console.WriteLine("RenderTest <module> [out.wav]"); return 1; }
         Console.WriteLine("Sniff: " + Module.Sniff(args[0]));
         var m = Module.Load(args[0]);
-        Console.WriteLine($"{m.FormatName} | '{m.Title}' | ch={m.Channels} orders={m.Orders.Count} pats={m.Patterns.Count} speed={m.InitialSpeed} tempo={m.InitialTempo}");
-        var r = new Renderer(m);
+        var subs = Renderer.FindSubSongs(m);
+        int subIdx = 0;
+        int.TryParse(Environment.GetEnvironmentVariable("SUBSONG"), out subIdx);
+        int startOrd = subIdx >= 0 && subIdx < subs.Count ? subs[subIdx].StartOrder : 0;
+        Console.WriteLine($"{m.FormatName} | '{m.Title}' | ch={m.Channels} orders={m.Orders.Count} pats={m.Patterns.Count} speed={m.InitialSpeed} tempo={m.InitialTempo}"
+                          + (subs.Count > 1 ? $" | subsongs={subs.Count}" : ""));
+        var r = new Renderer(m, startOrd);
         var sw = System.Diagnostics.Stopwatch.StartNew();
         r.Run(CancellationToken.None);
         int frames = r.FramesAvailable;

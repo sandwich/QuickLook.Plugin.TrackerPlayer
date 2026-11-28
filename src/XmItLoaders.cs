@@ -255,8 +255,7 @@ namespace QuickLook.Plugin.TrackerPlayer
             for (int i = 0; i < ordNum; i++)
             {
                 int ord = U8(d, o + i);
-                if (ord == 255) break;
-                m.Orders.Add(ord == 254 || ord >= patNum ? -1 : ord);
+                m.Orders.Add(ord == 255 ? -2 : (ord == 254 || ord >= patNum) ? -1 : ord);
             }
             o += ordNum;
             var insPtr = new int[insNum]; var smpPtr = new int[smpNum]; var patPtr = new int[patNum];

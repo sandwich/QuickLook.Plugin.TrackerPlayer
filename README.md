@@ -22,6 +22,7 @@ It uses its own C# player engine, so it needs no native libraries and nothing to
 ## Features
 - Playback starts automatically, with Play/Pause, a seek bar, a Loop toggle and elapsed/total time.
 - Shows the current order, pattern and row, plus the song message and the instrument and sample names (where trackers often hid messages).
+- Detects multiple sub-songs (such as game music packs or songs separated by end-of-song markers) and lets you switch between them.
 - Rendering runs ahead in the background (about 300–1500× real time), so seeking is instant.
 - The plugin checks the file header, so camcorder `.mod` videos still go to the built-in video viewer.
 
@@ -38,7 +39,7 @@ Not supported: IT resonant filters (the filter envelope and `Zxx` MIDI macros), 
 
 ## Build
 `powershell -ExecutionPolicy Bypass -File build.ps1` builds `bin\QuickLook.Plugin.TrackerPlayer.qlplugin`. It needs the Roslyn `csc.exe` from Visual Studio Build Tools. The build copies `QuickLook.Common.dll` from your QuickLook install into `lib\`.
-`bin\RenderTest.exe <file> [out.wav]` renders a module offline. Set `TRACE=1` to also print the order progression.
+`bin\RenderTest.exe <file> [out.wav]` renders a module offline. Set `TRACE=1` to also print the order progression, or `SUBSONG=<index>` to render a specific sub-song.
 
 ## License
 GPL-3.0, the same as QuickLook. See [LICENSE](LICENSE).

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -24,13 +25,15 @@ namespace QuickLook.Plugin.TrackerPlayer
         readonly Button playBtn = new Button();
         readonly CheckBox loopBox = new CheckBox();
         readonly TextBox samples = new TextBox();
+        readonly ComboBox subSongBox = new ComboBox();
         readonly DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
-        readonly CancellationTokenSource cts = new CancellationTokenSource();
 
+        CancellationTokenSource cts;
         Module module;
+        List<SubSong> subSongs;
         Renderer renderer;
         WaveOutPlayer player;
-        bool dragging, disposed;
+        bool dragging, disposed, switchingSubSong;
 
         public PlayerPanel()
         {
@@ -65,8 +68,17 @@ namespace QuickLook.Plugin.TrackerPlayer
             transport.Children.Add(playBtn); transport.Children.Add(loopBox); transport.Children.Add(time); transport.Children.Add(seek);
             Add(transport, 2);
 
-            pos.Foreground = Accent; pos.FontFamily = Mono; pos.Margin = new Thickness(0, 4, 0, 8);
-            Add(pos, 3);
+            var posRow = new DockPanel { Margin = new Thickness(0, 4, 0, 8) };
+            subSongBox.Visibility = Visibility.Collapsed;
+            subSongBox.Margin = new Thickness(8, 0, 0, 0);
+            subSongBox.VerticalAlignment = VerticalAlignment.Center;
+            subSongBox.MinWidth = 150;
+            subSongBox.SelectionChanged += (s, e) => { if (!switchingSubSong && subSongBox.SelectedIndex >= 0) PlaySubSong(subSongBox.SelectedIndex); };
+            DockPanel.SetDock(subSongBox, Dock.Right);
+            pos.Foreground = Accent; pos.FontFamily = Mono; pos.VerticalAlignment = VerticalAlignment.Center;
+            posRow.Children.Add(subSongBox);
+            posRow.Children.Add(pos);
+            Add(posRow, 3);
 
             samples.IsReadOnly = true; samples.FontFamily = Mono; samples.FontSize = 12;
             samples.Background = new SolidColorBrush(Color.FromArgb(0x30, 0, 0, 0)); samples.Foreground = Fg;
@@ -131,7 +143,35 @@ namespace QuickLook.Plugin.TrackerPlayer
             }
             samples.Text = sb.ToString().TrimEnd();
 
-            renderer = new Renderer(m);
+            subSongs = Renderer.FindSubSongs(m);
+            if (subSongs.Count > 1)
+            {
+                switchingSubSong = true;
+                subSongBox.Items.Clear();
+                for (int i = 0; i < subSongs.Count; i++)
+                    subSongBox.Items.Add($"Sub-song {i + 1}/{subSongs.Count} (ord {subSongs[i].StartOrder:D2})");
+                subSongBox.SelectedIndex = 0;
+                switchingSubSong = false;
+                subSongBox.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                subSongBox.Visibility = Visibility.Collapsed;
+            }
+            PlaySubSong(0);
+        }
+
+        void PlaySubSong(int index)
+        {
+            if (module == null || subSongs == null || index < 0 || index >= subSongs.Count) return;
+            timer.Stop();
+            cts?.Cancel();
+            cts?.Dispose();
+            cts = new CancellationTokenSource();
+            try { player?.Dispose(); } catch { }
+            player = null;
+
+            renderer = new Renderer(module, subSongs[index].StartOrder);
             var r = renderer;
             var token = cts.Token;
             Task.Factory.StartNew(() => r.Run(token), token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -145,7 +185,9 @@ namespace QuickLook.Plugin.TrackerPlayer
                 ShowError(ex.Message);
                 return;
             }
+            seek.Value = 0;
             timer.Start();
+            UpdateUi();
         }
 
         void TogglePlay()
@@ -187,10 +229,11 @@ namespace QuickLook.Plugin.TrackerPlayer
             if (disposed) return;
             disposed = true;
             timer.Stop();
-            cts.Cancel();
+            cts?.Cancel();
             try { player?.Dispose(); } catch { }
             player = null;
-            cts.Dispose();
+            cts?.Dispose();
+            cts = null;
         }
     }
 }

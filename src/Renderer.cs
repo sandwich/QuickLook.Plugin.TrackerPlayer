@@ -9,6 +9,11 @@ namespace QuickLook.Plugin.TrackerPlayer
         public int Frame, OrderIndex, Pattern, Row;
     }
 
+    public struct SubSong
+    {
+        public int StartOrder, StartPattern;
+    }
+
     /// <summary>
     /// Renders a module to 16-bit stereo PCM into fixed-size chunks so the audio thread can
     /// read while rendering continues.
@@ -22,13 +27,14 @@ namespace QuickLook.Plugin.TrackerPlayer
         const int MaxVoices = 128;
 
         readonly Module m;
+        readonly int startOrder;
         readonly short[][] chunks = new short[MaxChunks][];
         volatile int framesAvailable;
         volatile bool done;
         readonly List<PositionMark> marks = new List<PositionMark>();
         readonly object markLock = new object();
 
-        public Renderer(Module module) { m = module; }
+        public Renderer(Module module, int startOrder = 0) { m = module; this.startOrder = startOrder; }
 
         public int FramesAvailable => framesAvailable;
         public bool Done => done;
@@ -155,6 +161,87 @@ namespace QuickLook.Plugin.TrackerPlayer
 
         // ================================================================ main loop
 
+        public static List<SubSong> FindSubSongs(Module m)
+        {
+            var result = new List<SubSong>();
+            var visited = new HashSet<long>();
+            int nch = m.Channels;
+            var loopRow = new int[nch];
+            var loopCount = new int[nch];
+
+            for (int start = 0; start < m.Orders.Count; start++)
+            {
+                int startPat = m.Orders[start];
+                if (startPat < 0 || startPat >= m.Patterns.Count) continue;
+                if (visited.Contains(((long)start << 16) | 0)) continue;
+
+                Array.Clear(loopRow, 0, nch);
+                Array.Clear(loopCount, 0, nch);
+                int order = start, row = 0;
+                bool hasNote = false;
+                int steps = 0;
+
+                while (order < m.Orders.Count && steps++ < 100000)
+                {
+                    int patIndex = m.Orders[order];
+                    if (patIndex == -2) break;
+                    if (patIndex < 0 || patIndex >= m.Patterns.Count) { order++; row = 0; continue; }
+                    var pat = m.Patterns[patIndex];
+                    if (row >= pat.Rows) row = 0;
+
+                    long key = ((long)order << 16) | (uint)row;
+                    if (!visited.Add(key)) break;
+
+                    int jumpOrder = -1, breakRow = -1, loopTarget = 0;
+                    bool loopJump = false;
+
+                    for (int c = 0; c < nch; c++)
+                    {
+                        var cell = pat.Cells[row * nch + c];
+                        if (cell.Note >= 1 && cell.Note <= 120) hasNote = true;
+                        switch (cell.Effect)
+                        {
+                            case Fx.Jump: jumpOrder = cell.Param; break;
+                            case Fx.Break: breakRow = cell.Param; break;
+                            case Fx.PatternLoop:
+                                int p = cell.Param;
+                                if (p == 0) loopRow[c] = row;
+                                else if (loopCount[c] == 0) { loopCount[c] = p; loopJump = true; loopTarget = loopRow[c]; }
+                                else if (--loopCount[c] > 0) { loopJump = true; loopTarget = loopRow[c]; }
+                                break;
+                        }
+                    }
+
+                    if (jumpOrder >= 0 || breakRow >= 0)
+                    {
+                        order = jumpOrder >= 0 ? jumpOrder : order + 1;
+                        row = breakRow >= 0 ? breakRow : 0;
+                        Array.Clear(loopRow, 0, nch);
+                        Array.Clear(loopCount, 0, nch);
+                    }
+                    else if (loopJump)
+                    {
+                        for (int r = loopTarget; r <= row; r++) visited.Remove(((long)order << 16) | (uint)r);
+                        row = loopTarget;
+                    }
+                    else if (++row >= pat.Rows)
+                    {
+                        row = 0; order++;
+                        Array.Clear(loopRow, 0, nch);
+                        Array.Clear(loopCount, 0, nch);
+                    }
+
+                    while (order < m.Orders.Count && m.Orders[order] == -1) order++;
+                    if (order < m.Orders.Count && m.Orders[order] == -2) break;
+                }
+
+                if (hasNote || result.Count == 0)
+                    result.Add(new SubSong { StartOrder = start, StartPattern = startPat });
+            }
+
+            return result;
+        }
+
         public void Run(CancellationToken token)
         {
             try { RunCore(token); }
@@ -170,15 +257,15 @@ namespace QuickLook.Plugin.TrackerPlayer
             for (int i = 0; i < nch; i++) ch[i] = new Chan { Pan = m.Pan[i], ChanVol = m.ChannelVolume[i] };
 
             var visited = new HashSet<long>();
-            int order = 0, row = 0;
-            while (order < m.Orders.Count && m.Orders[order] < 0) order++;
+            int order = Math.Max(0, startOrder), row = 0;
+            while (order < m.Orders.Count && m.Orders[order] == -1) order++;
             int frame = 0, maxFrames = MaxSeconds * Rate;
             double tickRemainder = 0;
             float masterGain = (float)(1.2 / Math.Sqrt(Math.Max(4, nch)) * m.MixGain);
             var mixL = new float[8192];
             var mixR = new float[8192];
 
-            while (order < m.Orders.Count && frame < maxFrames && !token.IsCancellationRequested)
+            while (order < m.Orders.Count && m.Orders[order] != -2 && frame < maxFrames && !token.IsCancellationRequested)
             {
                 int patIndex = m.Orders[order];
                 if (patIndex >= m.Patterns.Count) { order++; row = 0; continue; }
@@ -249,8 +336,8 @@ namespace QuickLook.Plugin.TrackerPlayer
                     foreach (var cc in ch) { cc.LoopRow = 0; cc.LoopCount = 0; }
                 }
 
-                while (order < m.Orders.Count && m.Orders[order] < 0) order++;
-                if (order < m.Orders.Count && visited.Contains(((long)order << 16) | (uint)row)) break;  // song loops
+                while (order < m.Orders.Count && m.Orders[order] == -1) order++;
+                if (order < m.Orders.Count && (m.Orders[order] == -2 || visited.Contains(((long)order << 16) | (uint)row))) break;  // song ends or loops
             }
         }
 
