@@ -17,6 +17,8 @@ namespace QuickLook.Plugin.TrackerPlayer
         static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(0x4F, 0xC3, 0xF7));
         static readonly FontFamily Mono = new FontFamily("Cascadia Mono, Consolas, Courier New");
 
+        static PlayerPanel() { Fg.Freeze(); Dim.Freeze(); Accent.Freeze(); }
+
         readonly TextBlock title = new TextBlock(), info = new TextBlock(), pos = new TextBlock(), time = new TextBlock();
         readonly Slider seek = new Slider();
         readonly Button playBtn = new Button();
@@ -139,6 +141,7 @@ namespace QuickLook.Plugin.TrackerPlayer
             }
             catch (Exception ex)
             {
+                cts.Cancel();
                 ShowError(ex.Message);
                 return;
             }
@@ -187,6 +190,7 @@ namespace QuickLook.Plugin.TrackerPlayer
             cts.Cancel();
             try { player?.Dispose(); } catch { }
             player = null;
+            cts.Dispose();
         }
     }
 }

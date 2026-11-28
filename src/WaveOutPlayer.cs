@@ -61,8 +61,6 @@ namespace QuickLook.Plugin.TrackerPlayer
         volatile bool quit, paused;
         int feedFrame;     // next frame to queue
         int baseFrame;     // frame at which waveOut position counter was last reset
-        int lastPlayed;
-        bool resetPending;
 
         public bool Loop { get; set; }
         public bool Paused => paused;
@@ -77,14 +75,22 @@ namespace QuickLook.Plugin.TrackerPlayer
                 nBlockAlign = 4, nAvgBytesPerSec = Renderer.Rate * 4,
             };
             int r = waveOutOpen(out hwo, WAVE_MAPPER, ref fmt, evt.SafeWaitHandle.DangerousGetHandle(), IntPtr.Zero, CALLBACK_EVENT);
-            if (r != 0) throw new InvalidOperationException("waveOutOpen failed: " + r);
-            for (int i = 0; i < BufferCount; i++)
+            if (r != 0) { evt.Dispose(); throw new InvalidOperationException("waveOutOpen failed: " + r); }
+            try
             {
-                bufs[i] = Marshal.AllocHGlobal(BufferFrames * 4);
-                hdrs[i] = Marshal.AllocHGlobal(hdrSize);
-                var h = new WaveHdr { lpData = bufs[i], dwBufferLength = BufferFrames * 4 };
-                Marshal.StructureToPtr(h, hdrs[i], false);
-                waveOutPrepareHeader(hwo, hdrs[i], hdrSize);
+                for (int i = 0; i < BufferCount; i++)
+                {
+                    bufs[i] = Marshal.AllocHGlobal(BufferFrames * 4);
+                    hdrs[i] = Marshal.AllocHGlobal(hdrSize);
+                    var h = new WaveHdr { lpData = bufs[i], dwBufferLength = BufferFrames * 4 };
+                    Marshal.StructureToPtr(h, hdrs[i], false);
+                    waveOutPrepareHeader(hwo, hdrs[i], hdrSize);
+                }
+            }
+            catch
+            {
+                Dispose();
+                throw;
             }
             thread = new Thread(Pump) { IsBackground = true, Name = "TrackerPlayer audio" };
             thread.Start();
@@ -101,8 +107,7 @@ namespace QuickLook.Plugin.TrackerPlayer
                     int f = baseFrame + (int)t.u;
                     int total = src.Done ? src.FramesAvailable : int.MaxValue;
                     if (Loop && src.Done && total > 0) f %= total;
-                    lastPlayed = Math.Min(f, Math.Max(0, total));
-                    return lastPlayed;
+                    return Math.Min(f, Math.Max(0, total));
                 }
             }
         }
@@ -130,7 +135,6 @@ namespace QuickLook.Plugin.TrackerPlayer
             feedFrame = baseFrame = frame;
             Finished = false;
             if (paused) waveOutPause(hwo);
-            resetPending = false;
         }
 
         void Pump()
@@ -184,17 +188,25 @@ namespace QuickLook.Plugin.TrackerPlayer
         {
             quit = true;
             evt.Set();
-            thread.Join(500);
+            thread?.Join();
             lock (sync)
             {
-                waveOutReset(hwo);
+                if (hwo != IntPtr.Zero) waveOutReset(hwo);
                 for (int i = 0; i < BufferCount; i++)
                 {
-                    waveOutUnprepareHeader(hwo, hdrs[i], hdrSize);
-                    Marshal.FreeHGlobal(hdrs[i]);
-                    Marshal.FreeHGlobal(bufs[i]);
+                    if (hdrs[i] != IntPtr.Zero)
+                    {
+                        if (hwo != IntPtr.Zero) waveOutUnprepareHeader(hwo, hdrs[i], hdrSize);
+                        Marshal.FreeHGlobal(hdrs[i]);
+                        hdrs[i] = IntPtr.Zero;
+                    }
+                    if (bufs[i] != IntPtr.Zero)
+                    {
+                        Marshal.FreeHGlobal(bufs[i]);
+                        bufs[i] = IntPtr.Zero;
+                    }
                 }
-                waveOutClose(hwo);
+                if (hwo != IntPtr.Zero) waveOutClose(hwo);
             }
             evt.Dispose();
         }

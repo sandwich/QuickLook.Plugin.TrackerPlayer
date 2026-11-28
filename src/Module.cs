@@ -149,7 +149,9 @@ namespace QuickLook.Plugin.TrackerPlayer
                      && Path.GetExtension(path).Equals(".669", StringComparison.OrdinalIgnoreCase)) m = Loader669.Load(d);
             else if (d.Length >= 48 && d[28] == 0x1A && d[29] == 2
                      && Path.GetExtension(path).Equals(".stm", StringComparison.OrdinalIgnoreCase)) m = StmLoader.Load(d);
-            else m = ModLoader.Load(d);
+            else if ((d.Length >= 1084 && ModLoader.ChannelsFromTag(Ascii(d, 1080, 4)) > 0)
+                     || ModLoader.LooksLikeSoundtracker(d, d.Length, d.Length)) m = ModLoader.Load(d);
+            else throw new InvalidDataException("Unsupported or unrecognized tracker module format.");
 
             if (m.Pan == null) { m.Pan = new int[m.Channels]; for (int i = 0; i < m.Channels; i++) m.Pan[i] = 128; }
             if (m.ChannelVolume == null) { m.ChannelVolume = new int[m.Channels]; for (int i = 0; i < m.Channels; i++) m.ChannelVolume[i] = 64; }
@@ -193,7 +195,8 @@ namespace QuickLook.Plugin.TrackerPlayer
         /// <summary>8-bit PCM to float. signed: two's complement; else offset-binary.</summary>
         internal static float[] Pcm8(byte[] d, int off, int len, bool signed, bool delta = false)
         {
-            len = Math.Max(0, Math.Min(len, d.Length - off));
+            if (off < 0 || off >= d.Length || len <= 0) return new float[0];
+            len = Math.Min(len, d.Length - off);
             var r = new float[len];
             int acc = 0;
             for (int i = 0; i < len; i++)
@@ -207,7 +210,8 @@ namespace QuickLook.Plugin.TrackerPlayer
 
         internal static float[] Pcm16(byte[] d, int off, int frames, bool signed, bool delta = false)
         {
-            frames = Math.Max(0, Math.Min(frames, (d.Length - off) / 2));
+            if (off < 0 || off >= d.Length || frames <= 0) return new float[0];
+            frames = Math.Min(frames, (d.Length - off) / 2);
             var r = new float[frames];
             int acc = 0;
             for (int i = 0; i < frames; i++)

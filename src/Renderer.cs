@@ -109,7 +109,7 @@ namespace QuickLook.Plugin.TrackerPlayer
 
         static readonly int[] S3mFinetune = { 7895, 7941, 7985, 8046, 8107, 8169, 8232, 8280, 8363, 8413, 8463, 8529, 8581, 8651, 8723, 8757 };
         static readonly int[] Sine = BuildSine();
-        static readonly Random Rng = new Random(1234);
+        readonly Random rng = new Random(1234);
 
         static int[] BuildSine()
         {
@@ -118,14 +118,15 @@ namespace QuickLook.Plugin.TrackerPlayer
             return t;
         }
 
-        static int Wave(int wave, int pos)
+        int Wave(int wave, int pos)
         {
             pos &= 63;
-            switch (wave & 3)
+            switch (wave)
             {
                 case 1: return 255 - pos * 8;             // ramp down
                 case 2: return pos < 32 ? 255 : -255;     // square
-                case 3: return Rng.Next(-255, 256);       // random
+                case 3: return rng.Next(-255, 256);       // random
+                case 4: return pos * 8 - 255;             // ramp up
                 default: return Sine[pos];
             }
         }
@@ -235,13 +236,18 @@ namespace QuickLook.Plugin.TrackerPlayer
                 {
                     order = flow.JumpOrder >= 0 ? flow.JumpOrder : order + 1;
                     row = flow.BreakRow >= 0 ? flow.BreakRow : 0;
+                    foreach (var cc in ch) { cc.LoopRow = 0; cc.LoopCount = 0; }
                 }
                 else if (flow.LoopJump)
                 {
                     for (int r = flow.LoopTarget; r <= row; r++) visited.Remove(((long)order << 16) | (uint)r);
                     row = flow.LoopTarget;
                 }
-                else if (++row >= pat.Rows) { row = 0; order++; }
+                else if (++row >= pat.Rows)
+                {
+                    row = 0; order++;
+                    foreach (var cc in ch) { cc.LoopRow = 0; cc.LoopCount = 0; }
+                }
 
                 while (order < m.Orders.Count && m.Orders[order] < 0) order++;
                 if (order < m.Orders.Count && visited.Contains(((long)order << 16) | (uint)row)) break;  // song loops
@@ -338,10 +344,7 @@ namespace QuickLook.Plugin.TrackerPlayer
                 {
                     c.Vol = s.Volume;
                     if (m.Instruments == null || !(porta && c.V != null && c.V.Active))
-                    {
                         c.Finetune = s.Finetune;
-                        if (!m.LinearSlides || note == 0) { }
-                    }
                     if (c.Ins != null && c.Ins.DefaultPan >= 0) c.Pan = c.Ins.DefaultPan;
                     if (s.Pan >= 0) c.Pan = s.Pan;
                 }
@@ -362,15 +365,11 @@ namespace QuickLook.Plugin.TrackerPlayer
             }
             if (note == Cell.NoteOff) { KeyOff(c); return; }
             if (note == Cell.NoteFade) { if (c.V != null) c.V.Fading = true; return; }
-            if (realNote < 0 || smp == null || smp.Data.Length == 0)
-            {
-                if (note >= 1 && note <= 120 && m.Instruments == null && smp == null) { }
-                return;
-            }
+            if (realNote < 0 || smp == null || smp.Data.Length == 0) return;
 
             if (porta && c.V != null && c.V.Active)
             {
-                c.Target = NotePeriodFor(c, realNote, smp, false);
+                c.Target = NotePeriod(c, realNote);
                 return;
             }
 
@@ -434,12 +433,6 @@ namespace QuickLook.Plugin.TrackerPlayer
         }
 
         readonly Dictionary<Voice, int> backgroundOwner = new Dictionary<Voice, int>();
-
-        double NotePeriodFor(Chan c, int note, Sample s, bool keep)
-        {
-            // Tone portamento target, computed against the current sample's tuning.
-            return NotePeriod(c, note);
-        }
 
         void DuplicateCheck(int chIndex, Instrument ins, int note, Sample smp)
         {
@@ -780,19 +773,19 @@ namespace QuickLook.Plugin.TrackerPlayer
                     vib = true;
                     break;
                 case Fx.Tremolo:
-                    c.OutVol = Math.Max(0, Math.Min(64, c.Vol + c.TremDepth * Wave(c.TremWave, c.TremPos) / 64));
+                    c.OutVol = Math.Max(0, Math.Min(64, c.Vol + c.TremDepth * Wave(c.TremWave & 3, c.TremPos) / 64));
                     break;
                 case Fx.Tremor:
                     int on = (p >> 4) + 1, off = (p & 0xF) + 1;
                     if (c.TremorCount++ % (on + off) >= on) c.OutVol = 0;
                     break;
                 case Fx.Panbrello:
-                    c.OutPan = Math.Max(0, Math.Min(256, c.Pan + Wave(c.PbrWave, c.PbrPos) * c.PbrDepth / 32));
+                    c.OutPan = Math.Max(0, Math.Min(256, c.Pan + Wave(c.PbrWave & 3, c.PbrPos) * c.PbrDepth / 32));
                     break;
             }
             if (vib)
             {
-                int depth = c.VibDepth * Wave(c.VibWave, c.VibPos);
+                int depth = c.VibDepth * Wave(c.VibWave & 3, c.VibPos);
                 double div = c.FineVib ? 128.0 : 32.0;
                 if (m.IsIt && !m.ItOldEffects) div *= 2;
                 c.OutPeriod = c.Period + depth / div;

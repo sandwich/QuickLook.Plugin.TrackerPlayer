@@ -119,7 +119,8 @@ namespace QuickLook.Plugin.TrackerPlayer
                     var s = m.Samples[firstSample + k];
                     bool is16 = (types[k] & 16) != 0;
                     s.Data = is16 ? Pcm16(d, o, lens[k] / 2, true, true) : Pcm8(d, o, lens[k], true, true);
-                    o += lens[k];
+                    if (lens[k] >= 0 && o <= d.Length - lens[k]) o += lens[k];
+                    else o = d.Length;
                     if (s.Loop) s.Loop = FixLoop(s.Data.Length, ref s.LoopStart, ref s.LoopEnd);
                 }
                 for (int n = 0; n < 120; n++)
@@ -131,7 +132,7 @@ namespace QuickLook.Plugin.TrackerPlayer
             return m;
         }
 
-        static int VibType(int t) => t == 1 ? 2 : t == 2 ? 1 : t == 3 ? 3 : 0;  // XM: sine, square, ramp down, ramp up
+        static int VibType(int t) => t == 1 ? 2 : t == 2 ? 1 : t == 3 ? 4 : 0;  // XM: sine, square, ramp down, ramp up
 
         static Envelope Env(byte[] d, int o, int count, int sus, int ls, int le, int type, bool pan)
         {
@@ -287,7 +288,7 @@ namespace QuickLook.Plugin.TrackerPlayer
                 {
                     int len = U16LE(d, po);
                     int q = po + 8, end = Math.Min(d.Length, q + len);
-                    var lastMask = new int[64]; var last = new Cell[64];
+                    var lastMask = new int[64];
                     var lastNote = new int[64]; var lastIns = new int[64]; var lastVol = new int[64];
                     var lastCmd = new int[64]; var lastPrm = new int[64];
                     int row = 0;
@@ -316,7 +317,20 @@ namespace QuickLook.Plugin.TrackerPlayer
                         }
                         if (vol >= 0) VolumeColumn(vol, ref cell);
                         if (cmd > 0) S3mEffect(cmd, prm, ref cell, true);
-                        if (chOff[ch]) continue;
+                        if (chOff[ch])
+                        {
+                            // Keep global effects on muted channels (speed, tempo, jump, break, global vol, pattern delay).
+                            switch (cell.Effect)
+                            {
+                                case Fx.Speed: case Fx.Tempo: case Fx.Jump: case Fx.Break:
+                                case Fx.GlobalVolume: case Fx.GlobalVolSlide:
+                                case Fx.PatternDelay: case Fx.FinePatternDelay:
+                                    cells[row, ch] = new Cell { Effect = cell.Effect, Param = cell.Param };
+                                    maxCh = Math.Max(maxCh, ch + 1);
+                                    break;
+                            }
+                            continue;
+                        }
                         cells[row, ch] = cell;
                         maxCh = Math.Max(maxCh, ch + 1);
                     }

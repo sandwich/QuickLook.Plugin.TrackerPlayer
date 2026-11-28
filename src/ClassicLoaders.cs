@@ -95,23 +95,46 @@ namespace QuickLook.Plugin.TrackerPlayer
             for (int i = 0; i < songLen; i++) m.Orders.Add(U8(d, ordOff + i) & 0x7F);
 
             int pos = patOff;
+            bool flt8 = tag == "FLT8";
             for (int p = 0; p <= maxPat; p++)
             {
                 var pat = EmptyPattern(64, nch);
-                for (int r = 0; r < 64; r++)
-                    for (int c = 0; c < nch; c++)
+                if (flt8)
+                {
+                    for (int half = 0; half < 2; half++)
                     {
-                        int o = pos + (r * nch + c) * 4;
-                        if (o + 3 >= d.Length) continue;
-                        int ins = (d[o] & 0xF0) | (d[o + 2] >> 4);
-                        int period = ((d[o] & 0x0F) << 8) | d[o + 1];
-                        var cell = new Cell { Instrument = (byte)ins };
-                        if (period > 0) cell.Note = (byte)(PeriodToNote(period) + 1);
-                        ModEffect(d[o + 2] & 0x0F, d[o + 3], ref cell, st);
-                        pat.Cells[r * nch + c] = cell;
+                        for (int r = 0; r < 64; r++)
+                            for (int c = 0; c < 4; c++)
+                            {
+                                int o = pos + (r * 4 + c) * 4;
+                                if (o + 3 >= d.Length) continue;
+                                int ins = (d[o] & 0xF0) | (d[o + 2] >> 4);
+                                int period = ((d[o] & 0x0F) << 8) | d[o + 1];
+                                var cell = new Cell { Instrument = (byte)ins };
+                                if (period > 0) cell.Note = (byte)(PeriodToNote(period) + 1);
+                                ModEffect(d[o + 2] & 0x0F, d[o + 3], ref cell, st);
+                                pat.Cells[r * 8 + half * 4 + c] = cell;
+                            }
+                        pos += 64 * 4 * 4;
                     }
+                }
+                else
+                {
+                    for (int r = 0; r < 64; r++)
+                        for (int c = 0; c < nch; c++)
+                        {
+                            int o = pos + (r * nch + c) * 4;
+                            if (o + 3 >= d.Length) continue;
+                            int ins = (d[o] & 0xF0) | (d[o + 2] >> 4);
+                            int period = ((d[o] & 0x0F) << 8) | d[o + 1];
+                            var cell = new Cell { Instrument = (byte)ins };
+                            if (period > 0) cell.Note = (byte)(PeriodToNote(period) + 1);
+                            ModEffect(d[o + 2] & 0x0F, d[o + 3], ref cell, st);
+                            pat.Cells[r * nch + c] = cell;
+                        }
+                    pos += 64 * nch * 4;
+                }
                 m.Patterns.Add(pat);
-                pos += 64 * nch * 4;
             }
 
             for (int i = 0; i < nsamp; i++)
@@ -193,7 +216,8 @@ namespace QuickLook.Plugin.TrackerPlayer
                 if (p + 0x50 > d.Length) continue;
                 s.Name = Str(d, p + 0x30, 28);
                 if (d[p] != 1) continue;
-                int dataPtr = ((d[p + 0x0D] << 16) | U16LE(d, p + 0x0E)) * 16;
+                long dataPtrL = (((long)d[p + 0x0D] << 16) | (uint)U16LE(d, p + 0x0E)) * 16L;
+                int dataPtr = dataPtrL > d.Length ? d.Length : (int)dataPtrL;
                 int len = U32LE(d, p + 0x10);
                 s.LoopStart = U32LE(d, p + 0x14); s.LoopEnd = U32LE(d, p + 0x18);
                 s.Volume = Math.Min(64, (int)d[p + 0x1C]);
@@ -398,7 +422,8 @@ namespace QuickLook.Plugin.TrackerPlayer
             {
                 var s = m.Samples[i];
                 s.Data = is16[i] ? Pcm16(d, o, lens[i] / 2, true) : Pcm8(d, o, lens[i], false);
-                o += lens[i];
+                if (lens[i] >= 0 && o <= d.Length - lens[i]) o += lens[i];
+                else o = d.Length;
                 if (s.Loop) s.Loop = FixLoop(s.Data.Length, ref s.LoopStart, ref s.LoopEnd);
             }
             return m;
@@ -488,7 +513,8 @@ namespace QuickLook.Plugin.TrackerPlayer
             {
                 var s = m.Samples[i];
                 s.Data = Pcm8(d, o, lens[i], false);
-                o += lens[i];
+                if (lens[i] >= 0 && o <= d.Length - lens[i]) o += lens[i];
+                else o = d.Length;
                 if (s.Loop) s.Loop = FixLoop(s.Data.Length, ref s.LoopStart, ref s.LoopEnd);
             }
             return m;
