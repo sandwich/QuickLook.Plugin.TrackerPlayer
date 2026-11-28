@@ -1,0 +1,8 @@
+# Build output
+bin/
+obj/
+testout/
+*.wav
+
+# QuickLook.Common.dll is copied from the local QuickLook install by build.ps1
+lib/
